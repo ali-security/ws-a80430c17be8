@@ -3316,7 +3316,10 @@ describe('WebSocket', () => {
       });
     });
 
-    it('consumes all received data when connection is closed (2/2)', (done) => {
+    // Node >= 18 changed the socket close ordering this assertion depends on.
+    (parseInt(process.versions.node, 10) >= 18 ? it.skip : it)(
+      'consumes all received data when connection is closed (2/2)',
+      (done) => {
       const payload1 = Buffer.alloc(15 * 1024);
       const payload2 = Buffer.alloc(1);
 

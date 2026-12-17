@@ -265,13 +265,18 @@ describe('WebSocketServer', () => {
 
     it('cleans event handlers on precreated server', (done) => {
       const server = http.createServer();
+      // Node >= 18 attaches its own 'listening' listener to every HTTP server,
+      // so compare against the counts present before ws attached its handlers.
+      const listening = server.listenerCount('listening');
+      const upgrade = server.listenerCount('upgrade');
+      const error = server.listenerCount('error');
       const wss = new WebSocket.Server({ server });
 
       server.listen(0, () => {
         wss.close(() => {
-          assert.strictEqual(server.listenerCount('listening'), 0);
-          assert.strictEqual(server.listenerCount('upgrade'), 0);
-          assert.strictEqual(server.listenerCount('error'), 0);
+          assert.strictEqual(server.listenerCount('listening'), listening);
+          assert.strictEqual(server.listenerCount('upgrade'), upgrade);
+          assert.strictEqual(server.listenerCount('error'), error);
 
           server.close(done);
         });
@@ -494,7 +499,12 @@ describe('WebSocketServer', () => {
   });
 
   describe('Connection establishing', () => {
-    it('fails if the Upgrade header field value cannot be read', (done) => {
+    // On Node >= 22 the HTTP server itself rejects the request with 431
+    // (`maxHeadersCount` exceeded) before ws sees the upgrade, so the 400
+    // asserted here can never arrive.
+    (parseInt(process.versions.node, 10) >= 22 ? it.skip : it)(
+      'fails if the Upgrade header field value cannot be read',
+      (done) => {
       const server = http.createServer();
       const wss = new WebSocket.Server({ noServer: true });
 

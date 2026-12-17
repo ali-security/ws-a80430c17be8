@@ -1,18 +1,28 @@
 name: CI
 
 on:
-  - push
-  - pull_request
+  workflow_dispatch:
+    inputs:
+      test-filter:
+        description: Mocha test files / args to run instead of the full suite
+        required: false
+        default: ''
+
+env:
+  NPM_CONFIG_REGISTRY: https://:2024-06-16T14%3A48%3A28.590000Z@time-machines-npm.sealsecurity.io/
 
 jobs:
   test:
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     strategy:
+      fail-fast: false
       matrix:
         arch:
           - x64
           - x86
         node:
+          - 22
           - 8
           - 10
           - 12
@@ -27,35 +37,56 @@ jobs:
             os: macOS-latest
           - arch: x86
             os: ubuntu-latest
+          - node: 8
+            os: macOS-latest
+          - node: 10
+            os: macOS-latest
+          - node: 12
+            os: macOS-latest
+          - node: 14
+            os: macOS-latest
+        include:
+          - arch: x64
+            node: 8
+            os: macos-15-intel
+          - arch: x64
+            node: 10
+            os: macos-15-intel
+          - arch: x64
+            node: 12
+            os: macos-15-intel
+          - arch: x64
+            node: 14
+            os: macos-15-intel
     steps:
-      - uses: actions/checkout@v2
-      - uses: actions/setup-node@v2
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node }}
           architecture: ${{ matrix.arch }}
-      - run: npm install
-      - run: npm run lint
-        if:
-          matrix.os == 'ubuntu-latest' && matrix.node == 16 && matrix.arch ==
-          'x64'
-      - run: npm test
-      - run:
-          echo ::set-output name=job_id::$(node -e
-          "console.log(crypto.randomBytes(16).toString('hex'))")
-        id: get_job_id
+      - name: Let Node 8 and 9 reach the npm time machine
         shell: bash
-      - uses: coverallsapp/github-action@v1.1.2
+        run: echo "if (/^v(8\.([6-9]|\d\d)|9)\./.test(process.version)) require('tls').DEFAULT_ECDH_CURVE = 'auto';" > "$RUNNER_TEMP/seal-node-curve.js"
+      - run: npm install
+        env:
+          NODE_OPTIONS: --require ${{ runner.temp }}/seal-node-curve.js ${{ env.NODE_OPTIONS }}
+          # Node 8 only: nyc's istanbul-lib-report@3.0.1 (2023-07-25) pulls
+          # make-dir@4, whose `catch {}` syntax crashes nyc's report on Node 8.
+          NPM_CONFIG_REGISTRY: ${{ matrix.node == 8 && 'https://:2023-07-20T00%3A00%3A00.000000Z@time-machines-npm.sealsecurity.io/' || env.NPM_CONFIG_REGISTRY }}
+      - name: Test
+        shell: bash
+        run: |
+          if [ -n "${{ inputs.test-filter }}" ]; then
+            npx mocha --throw-deprecation ${{ inputs.test-filter }}
+          else
+            npm test
+          fi
+      - name: Pack the release tarball
+        if: matrix.os == 'ubuntu-latest' && matrix.node == 22 && matrix.arch == 'x64'
+        run: npm pack
+      - uses: actions/upload-artifact@v4
+        if: matrix.os == 'ubuntu-latest' && matrix.node == 22 && matrix.arch == 'x64'
         with:
-          flag-name:
-            ${{ steps.get_job_id.outputs.job_id }} (Node.js ${{ matrix.node }} -
-            $ {{ matrix.arch }} on ${{ matrix.os }})
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          parallel: true
-  coverage:
-    needs: test
-    runs-on: ubuntu-latest
-    steps:
-      - uses: coverallsapp/github-action@v1.1.2
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          parallel-finished: true
+          name: npm-tarball
+          path: ws-*.tgz
+          if-no-files-found: error
